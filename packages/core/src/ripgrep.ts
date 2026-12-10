@@ -126,6 +126,15 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Ri
 
 const failure = (message: string, cause?: unknown) => new Error({ message, cause })
 
+const causeMessage = (cause: unknown): string => {
+  if (cause == null) return ""
+  if (cause instanceof globalThis.Error) return cause.message.trim()
+  if (typeof cause === "string") return cause.trim()
+  if (typeof cause === "object" && "message" in cause && typeof cause.message === "string") return cause.message.trim()
+  const text = String(cause).trim()
+  return text === "[object Object]" ? "" : text
+}
+
 const normalizePath = (value: string) =>
   value
     .replace(/^(?:\.[\\/])+/u, "")
@@ -200,11 +209,11 @@ const layer = Layer.effect(
       )
       const abortable = input.signal ? program.pipe(Effect.raceFirst(waitForAbort(input.signal))) : program
       return abortable.pipe(
-        Effect.mapError((cause) =>
-          cause instanceof Error || cause instanceof InvalidPatternError
-            ? cause
-            : failure("ripgrep execution failed", cause),
-        ),
+        Effect.mapError((cause) => {
+          if (cause instanceof Error || cause instanceof InvalidPatternError) return cause
+          const detail = causeMessage(cause)
+          return failure(detail ? `ripgrep execution failed: ${detail}` : "ripgrep execution failed", cause)
+        }),
       )
     }
 

@@ -408,4 +408,40 @@ describe("search tools", () => {
         ),
     ),
   )
+
+  it.live("preserves underlying ripgrep error details on glob failure", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const registry = yield* Tool.Service
+        const result = yield* executeTool(registry, call("glob", { pattern: "*.ts" }))
+        expect(result).toEqual({
+          status: "error",
+          error: {
+            type: "unknown",
+            message: "ripgrep execution failed: spawn rg ENOENT",
+          },
+        })
+      }).pipe(
+        Effect.provide(
+          AppNodeBuilder.build(LayerNode.group([Tool.node, searchToolsNode]), [
+            Config.node.replace(Config.testLayer()),
+            Location.node.replace(
+              Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(tmp.path) }))),
+            ),
+            Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
+            Ripgrep.node.replace(
+              Layer.succeed(
+                Ripgrep.Service,
+                Ripgrep.Service.of({
+                  find: () => Effect.fail(new Ripgrep.Error({ message: "ripgrep execution failed: spawn rg ENOENT" })),
+                  glob: () => Effect.fail(new Ripgrep.Error({ message: "ripgrep execution failed: spawn rg ENOENT" })),
+                  grep: () => Effect.fail(new Ripgrep.Error({ message: "ripgrep execution failed: spawn rg ENOENT" })),
+                }),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    ),
+  )
 })

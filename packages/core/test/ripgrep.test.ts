@@ -249,6 +249,25 @@ describe("Ripgrep", () => {
       }),
     ),
   )
+
+  it.live("preserves underlying cause details when ripgrep execution fails", () =>
+    Effect.gen(function* () {
+      const environment = yield* Environment.Service
+      const ripgrep = yield* Ripgrep.Service
+      const failingEnvironment: Environment.Interface = {
+        ...environment,
+        spawner: {
+          ...environment.spawner,
+          spawn: () => Effect.fail(new Error("spawn rg ENOENT") as never),
+        },
+      }
+      const error = yield* Effect.flip(
+        ripgrep.glob({ environment: failingEnvironment, cwd: process.cwd(), pattern: "*.ts", limit: 10 }),
+      )
+      expect(error).toBeInstanceOf(Ripgrep.Error)
+      expect(error.message).toBe("ripgrep execution failed: spawn rg ENOENT")
+    }),
+  )
 })
 
 describe("RipgrepBinary.verify", () => {

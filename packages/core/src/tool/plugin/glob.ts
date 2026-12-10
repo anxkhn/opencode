@@ -110,11 +110,11 @@ export const Plugin = {
                 ),
                 metadata: { count: result.entries.length, truncated: result.truncated },
               })),
-              Effect.mapError((error) =>
-                error instanceof Ripgrep.InvalidGlobError
-                  ? new ToolFailure({ message: `Invalid glob in pattern ${error.message}` })
-                  : toolFailure(`Unable to find files matching ${input.pattern}`)(error),
-              ),
+              Effect.mapError((error) => {
+                if (error instanceof Ripgrep.InvalidGlobError)
+                  return new ToolFailure({ message: `Invalid glob in pattern ${error.message}` })
+                return toolFailure(`Unable to find files matching ${input.pattern}`)(error)
+              }),
             ),
         }),
       )
