@@ -170,9 +170,31 @@ export const Plugin = {
                     }))
                   const before = Bom.split(original).text
                   const update = yield* Effect.try({
-                    try: () => Patch.derive(hunk.path, hunk.chunks, original),
-                    catch: (error) => new ToolFailure({ message: `patch verification failed: ${errorMessage(error)}` }),
-                  })
+                    try: () => Patch.derive(hunk.path, hunk.chunks, original, { includeContext: false }),
+                    catch: (error) => error,
+                  }).pipe(
+                    Effect.catch((error) =>
+                      Effect.gen(function* () {
+                        // Only include file-line excerpts in verification errors when reading this file is already allowed.
+                        const readable = yield* permission.allows({
+                          action: "read",
+                          resources: [target.resource],
+                          save: ["*"],
+                          ...Permission.invocation(context),
+                        })
+                        if (readable) {
+                          try {
+                            Patch.derive(hunk.path, hunk.chunks, original, { includeContext: true })
+                          } catch (detailed) {
+                            return yield* new ToolFailure({
+                              message: `patch verification failed: ${errorMessage(detailed)}`,
+                            })
+                          }
+                        }
+                        return yield* new ToolFailure({ message: `patch verification failed: ${errorMessage(error)}` })
+                      }),
+                    ),
+                  )
                   const move = hunk.movePath ? yield* resolveTarget(hunk.movePath) : undefined
                   const moveTarget = move && FileAccess.key(move) !== file ? move : undefined
                   const next = Patch.joinBom(update.content, update.bom)

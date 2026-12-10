@@ -125,11 +125,16 @@ export function parse(patchText: string): Result.Result<ReadonlyArray<Hunk>, Par
   return Result.succeed(hunks)
 }
 
-export function derive(path: string, chunks: ReadonlyArray<UpdateFileChunk>, original: string): FileUpdate {
+export function derive(
+  path: string,
+  chunks: ReadonlyArray<UpdateFileChunk>,
+  original: string,
+  options?: { readonly includeContext?: boolean },
+): FileUpdate {
   const source = Bom.split(original)
   const lines = source.text.split("\n")
   if (lines.at(-1) === "") lines.pop()
-  const replacements = computeReplacements(lines, path, chunks)
+  const replacements = computeReplacements(lines, path, chunks, options?.includeContext ?? true)
   for (const [start, remove, insert] of replacements.reverse()) lines.splice(start, remove, ...insert)
   // The split removed the file's terminating newline, so restore exactly one and keep any trailing blank line.
   lines.push("")
@@ -310,7 +315,12 @@ function isBoundary(line: string) {
   )
 }
 
-function computeReplacements(lines: ReadonlyArray<string>, path: string, chunks: ReadonlyArray<UpdateFileChunk>) {
+function computeReplacements(
+  lines: ReadonlyArray<string>,
+  path: string,
+  chunks: ReadonlyArray<UpdateFileChunk>,
+  includeContext: boolean,
+) {
   const replacements: Array<readonly [start: number, remove: number, insert: ReadonlyArray<string>]> = []
   let lineIndex = 0
   for (const chunk of chunks) {
@@ -336,11 +346,79 @@ function computeReplacements(lines: ReadonlyArray<string>, path: string, chunks:
         chunk.oldLines.length === 1 ? "an expected blank line" : `${chunk.oldLines.length} consecutive blank lines`
       throw new Error(`Failed to find ${expected} in ${path}`)
     }
-    if (found === -1) throw new Error(`Failed to find expected lines in ${path}:\n${chunk.oldLines.join("\n")}`)
+    if (found === -1)
+      throw new Error(
+        [
+          `Failed to find expected lines in ${path}:\n${chunk.oldLines.join("\n")}`,
+          ...(includeContext ? missHint(lines, path, chunk.oldLines, lineIndex) : []),
+        ].join("\n\n"),
+      )
     replacements.push([found, oldLines.length, newLines])
     lineIndex = found + oldLines.length
   }
   return replacements.sort((left, right) => left[0] - right[0])
+}
+
+const hintLines = 10
+const hintLineLength = 200
+const maxHintScanLines = 10_000
+const maxHintSearchLines = 100
+
+/**
+ * Extra context for a hunk that did not match: a hint when a '+' or '-' prefix was indented into a context line,
+ * and the file lines closest to the hunk, numbered like Read output. Lines vote for where the hunk starts when they
+ * match ignoring whitespace; at least half must agree, preferring matches at or after the current position. The
+ * excerpt covers at most the hunk's own length.
+ */
+function missHint(lines: ReadonlyArray<string>, path: string, search: ReadonlyArray<string>, start: number) {
+  const key = (line: string) => normalize(line.trim()).replace(/\s+/g, " ")
+  const distinct = (line: string) => /[\p{L}\p{N}]/u.test(line)
+  const hints: string[] = []
+  if (lines.length > maxHintScanLines || search.length > maxHintSearchLines) return hints
+  const present = new Set(lines.map(key))
+  if (search.some((line) => /^[+-]/.test(line.trimStart()) && !present.has(key(line))))
+    hints.push(
+      "Hint: a line in the hunk may have leading whitespace before a '+' or '-' prefix; '+' and '-' must start at column 0.",
+    )
+  const offsetsByKey = new Map<string, number[]>()
+  let wanted = 0
+  search.forEach((line, offset) => {
+    const k = key(line)
+    if (!distinct(k)) return
+    wanted++
+    const list = offsetsByKey.get(k)
+    if (list) list.push(offset)
+    else offsetsByKey.set(k, [offset])
+  })
+  if (wanted === 0) return hints
+  const vote = (from: number) => {
+    const votes = new Map<number, number>()
+    for (let index = from; index < lines.length; index++) {
+      const offsets = offsetsByKey.get(key(lines[index]!))
+      if (!offsets) continue
+      for (const offset of offsets) {
+        votes.set(index - offset, (votes.get(index - offset) ?? 0) + 1)
+      }
+    }
+    return [...votes].reduce((best, next) => (next[1] > best[1] ? next : best), [0, 0])
+  }
+  const after = vote(start)
+  const [first, count] = after[1] * 2 >= wanted && after[1] > 0 ? after : vote(0)
+  if (count === 0 || count * 2 < wanted) return hints
+  const from = Math.max(first, 0)
+  const to = Math.min(first + search.length, lines.length, from + hintLines)
+  hints.push(
+    [
+      `Closest lines in ${path}:`,
+      ...lines
+        .slice(from, to)
+        .map(
+          (line, index) =>
+            `${from + index + 1}: ${line.length > hintLineLength ? `${line.slice(0, hintLineLength)}…` : line}`,
+        ),
+    ].join("\n"),
+  )
+  return hints
 }
 
 function seek(lines: ReadonlyArray<string>, pattern: ReadonlyArray<string>, start: number, eof = false) {

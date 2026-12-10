@@ -52,6 +52,7 @@ let afterEditApproval = (): Effect.Effect<void> => Effect.void
 let formatFile = (_target: string): Effect.Effect<boolean> => Effect.succeed(false)
 
 const permission = permissionLayer({
+  allows: (input) => Effect.succeed(input.action !== denyAction),
   assert: (input) =>
     Effect.sync(() => {
       assertions.push(input)
